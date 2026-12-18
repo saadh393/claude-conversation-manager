@@ -1,0 +1,23 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: OS and version
+      placeholder: macOS 26.0 / Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Claude desktop app version
+  - type: textarea
+    attributes:
+      label: Error message or screenshot
+      description: Please remove any private project names or paths.

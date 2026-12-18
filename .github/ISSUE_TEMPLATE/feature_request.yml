@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest an idea for the app
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How would you like it to work?
+  - type: checkboxes
+    attributes:
+      label: Contribution
+      options:
+        - label: I'd like to open a pull request for this

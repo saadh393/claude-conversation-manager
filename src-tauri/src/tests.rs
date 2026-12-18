@@ -1,0 +1,111 @@
+//! End-to-end checks of transfer and login swap against a fake HOME (never the real Claude data).
+//! One test function, because HOME is process-wide.
+
+use crate::sessions::{self, TransferMode, Workspace};
+use crate::snapshot;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::Path;
+
+const ACC_A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+const ACC_B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
+const ORG_A: &str = "cccccccc-0000-4000-8000-000000000003";
+const ORG_B: &str = "dddddddd-0000-4000-8000-000000000004";
+const SID: &str = "local_11111111-0000-4000-8000-000000000005";
+const SID2: &str = "local_22222222-0000-4000-8000-000000000006";
+const CLI: &str = "33333333-0000-4000-8000-000000000007";
+
+fn read(p: &Path) -> Value {
+    serde_json::from_slice(&fs::read(p).unwrap()).unwrap()
+}
+
+#[test]
+fn transfer_and_switch_end_to_end() {
+    let home = std::env::temp_dir().join(format!("ccm-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    unsafe { std::env::set_var("HOME", &home) };
+    let data = dirs::config_dir().unwrap().join("Claude");
+    assert!(data.starts_with(&home), "fake HOME not honored: {}", data.display());
+
+    let dir_a = data.join("claude-code-sessions").join(ACC_A).join(ORG_A);
+    let dir_b = data.join("claude-code-sessions").join(ACC_B).join(ORG_B);
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+    fs::write(dir_a.join(format!("{SID}.json")), json!({
+        "sessionId": SID, "cliSessionId": CLI, "lastAssistantCliSessionId": CLI,
+        "title": "Hello", "cwd": "/x", "priorCliSessionIds": ["old"], "isArchived": false
+    }).to_string()).unwrap();
+    fs::write(dir_a.join(format!("{SID2}.json")), json!({ "sessionId": SID2, "title": "Archived one", "isArchived": true }).to_string()).unwrap();
+    fs::write(dir_a.join("archived-sessions.idx"), json!({ "v": 1, "archived": [SID2] }).to_string()).unwrap();
+    fs::write(dir_b.join(format!("deleted_{}", SID2.trim_start_matches("local_"))), "123").unwrap();
+
+    let project = home.join(".claude/projects/-x");
+    fs::create_dir_all(project.join(CLI).join("subagents")).unwrap();
+    fs::write(project.join(format!("{CLI}.jsonl")), format!("{{\"sessionId\":\"{CLI}\"}}\n")).unwrap();
+    fs::write(project.join(CLI).join("subagents/a.jsonl"), "x").unwrap();
+
+    let a = Workspace { account_id: ACC_A.into(), org_id: ORG_A.into() };
+    let b = Workspace { account_id: ACC_B.into(), org_id: ORG_B.into() };
+    let backups = home.join("backups");
+
+    // Listing
+    let list = sessions::list_workspaces().unwrap();
+    let la = list.iter().find(|w| w.workspace == a).unwrap();
+    assert_eq!(la.sessions.len(), 2);
+    assert!(la.sessions.iter().any(|s| s.id == SID && s.has_transcript));
+    assert!(la.sessions.iter().any(|s| s.id == SID2 && s.archived));
+
+    // Copy: new ids, duplicated transcript, original untouched
+    let new_id = sessions::transfer(&a, SID, &b, TransferMode::Copy, &backups.join("1")).unwrap();
+    assert_ne!(new_id, SID);
+    let copied = read(&dir_b.join(format!("{new_id}.json")));
+    let new_cli = copied["cliSessionId"].as_str().unwrap();
+    assert_ne!(new_cli, CLI);
+    assert_eq!(copied["lastAssistantCliSessionId"], new_cli);
+    assert!(copied.get("priorCliSessionIds").is_none());
+    let new_transcript = fs::read_to_string(project.join(format!("{new_cli}.jsonl"))).unwrap();
+    assert!(new_transcript.contains(new_cli) && !new_transcript.contains(CLI));
+    assert!(project.join(new_cli).join("subagents/a.jsonl").is_file());
+    assert!(dir_a.join(format!("{SID}.json")).is_file());
+
+    // Move: archived state follows, deletion marker in target removed, backup written
+    assert_eq!(sessions::transfer(&a, SID2, &b, TransferMode::Move, &backups.join("2")).unwrap(), SID2);
+    assert!(!dir_a.join(format!("{SID2}.json")).exists());
+    assert!(dir_b.join(format!("{SID2}.json")).is_file());
+    assert_eq!(read(&dir_a.join("archived-sessions.idx"))["archived"], json!([]));
+    assert_eq!(read(&dir_b.join("archived-sessions.idx"))["archived"], json!([SID2]));
+    assert!(!dir_b.join(format!("deleted_{}", SID2.trim_start_matches("local_"))).exists());
+    assert!(backups.join("2/sources.json").is_file());
+
+    // Errors: moving onto an existing id, path traversal, same workspace
+    assert!(sessions::transfer(&b, SID2, &b, TransferMode::Move, &backups.join("3")).is_err());
+    assert!(sessions::transfer(&a, "local_../../x", &b, TransferMode::Copy, &backups.join("4")).is_err());
+    fs::write(dir_a.join(format!("{SID2}.json")), "{}").unwrap();
+    assert!(sessions::transfer(&b, SID2, &a, TransferMode::Move, &backups.join("5")).is_err());
+
+    // Login snapshots
+    let snaps = home.join("snapshots");
+    let config = data.join("config.json");
+    fs::write(&config, json!({ "lastKnownAccountUuid": ACC_A, "oauth:tokenCache": "tokA", "locale": "en" }).to_string()).unwrap();
+    fs::write(data.join("Cookies"), "cookiesA").unwrap();
+    snapshot::save_current(&snaps).unwrap();
+
+    // User signs in to B by hand, then saves B.
+    fs::write(&config, json!({ "lastKnownAccountUuid": ACC_B, "oauth:tokenCache": "tokB", "locale": "en" }).to_string()).unwrap();
+    fs::write(data.join("Cookies"), "cookiesB").unwrap();
+    snapshot::save_current(&snaps).unwrap();
+    assert_eq!(snapshot::list(&snaps).unwrap().len(), 2);
+
+    snapshot::switch_to(&snaps, ACC_A).unwrap();
+    let c = read(&config);
+    assert_eq!(c["lastKnownAccountUuid"], ACC_A);
+    assert_eq!(c["oauth:tokenCache"], "tokA");
+    assert_eq!(c["locale"], "en");
+    assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookiesA");
+    assert!(snapshot::switch_to(&snaps, ACC_A).is_err(), "already active");
+
+    snapshot::switch_to(&snaps, ACC_B).unwrap();
+    assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookiesB");
+
+    fs::remove_dir_all(&home).unwrap();
+}
