@@ -20,7 +20,10 @@ function timeAgo(ms: number): string {
 interface Account {
   id: string;
   name: string;
+  /** Signed in to the main Claude window. */
   active: boolean;
+  /** Open in a Claude window of its own. */
+  windowed: boolean;
   snapshot?: Snapshot;
   /** Workspaces (one per organization) worth showing; the one the account uses comes first. */
   places: WorkspaceListing[];
@@ -42,9 +45,15 @@ function toAccounts(data: Overview): Account[] {
         places.unshift(home ?? { accountId: id, orgId: homeOrg, sessions: [], unreadable: [] });
       }
       if (places.length === 0) places = own;
-      return { id, name: data.nicknames[id] || `Account ${shortId(id)}`, active, snapshot, places };
+      return { id, name: data.nicknames[id] || `Account ${shortId(id)}`, active, windowed: data.openWindows.includes(id), snapshot, places };
     })
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+function statusOf(account: Account): string {
+  if (account.active) return "In the main window";
+  if (account.windowed) return "In its own window";
+  return account.snapshot ? `Login saved ${timeAgo(account.snapshot.savedAt)}` : "Login not saved";
 }
 
 type Toast = { text: string; error: boolean };
@@ -186,7 +195,11 @@ export default function App() {
     }
   };
 
-  const restartNote = data?.claudeRunning ? " Claude will quit and reopen, which stops any session that is still running." : "";
+  /** Says which Claude windows an action restarts: the main one, and the own windows of these accounts. */
+  const restartNote = (windows: Account[] = []) => {
+    const names = [...(data?.claudeRunning ? ["main window"] : []), ...windows.filter((a) => a.windowed).map((a) => `${a.name} window`)];
+    return names.length > 0 ? ` The ${names.join(" and the ")} will quit and reopen, which stops any session still running there.` : "";
+  };
 
   const askTransfer = (sessions: Session[], to: Place, modes: TransferMode[]) => {
     if (!current || sessions.length === 0) return;
@@ -194,8 +207,8 @@ export default function App() {
     const what = sessions.length === 1 ? "conversation" : conversations(sessions.length);
     const noTranscript = sessions.filter((s) => !s.hasTranscript).length;
     const notes = {
-      copy: "Copying leaves the originals here and gives the other account its own separate version.",
-      move: "Moving takes them off this account's list. A backup is kept.",
+      copy: "The other account gets its own separate version, and nothing here changes.",
+      move: "Moved conversations leave this account's list. A backup is kept.",
     };
     const transfer = async (mode: TransferMode): Promise<Outcome> => {
       const { done, failed } = await api.transfer(from, sessions.map((s) => s.id), to.ws, mode);
@@ -223,7 +236,7 @@ export default function App() {
       body:
         modes.map((m) => notes[m]).join(" ") +
         (modes.includes("copy") && noTranscript > 0 ? ` ${noTranscript} without a transcript may not copy.` : "") +
-        restartNote,
+        restartNote([current.account, to.account]),
       items,
       actions: modes.map((mode) => ({ label: mode === "copy" ? "Copy" : "Move", run: () => transfer(mode) })),
     });
@@ -232,7 +245,7 @@ export default function App() {
   const askSaveLogin = (account: Account) =>
     setDialog({
       title: `Save the login for ${account.name}`,
-      body: `You can then switch back to it without signing in. Switching away also saves it for you.${restartNote}`,
+      body: `You can then switch back to it without signing in. Switching away also saves it for you.${restartNote()}`,
       actions: [
         {
           label: "Save login",
@@ -250,7 +263,7 @@ export default function App() {
   const askSwitch = (account: Account) =>
     setDialog({
       title: `Switch to ${account.name}`,
-      body: `${saveFirst || "Claude is signed out, so there is no current login to save."}${restartNote}`,
+      body: `${saveFirst || "Claude is signed out, so there is no current login to save."}${restartNote()}`,
       actions: [
         {
           label: signedIn ? "Save and switch" : "Switch",
@@ -265,13 +278,36 @@ export default function App() {
   const askAddAccount = () =>
     setDialog({
       title: "Add an account",
-      body: `Claude opens on its sign-in screen. Sign in with the new account there and it shows up in this list. ${saveFirst} Do not use Sign out in Claude, since that can cancel a saved login.${restartNote}`,
+      body: `Claude opens on its sign-in screen. Sign in with the new account there and it shows up in this list. ${saveFirst} Do not use Sign out in Claude, since that can cancel a saved login.${restartNote()}`,
       actions: [
         {
           label: "Open sign-in",
           run: async () => {
             await api.addAccount();
             return { toast: "Sign in to the new account in Claude" };
+          },
+        },
+      ],
+    });
+
+  const openWindow = (account: Account): Dialog["actions"][number] => ({
+    label: account.windowed ? "Show window" : "Open in new window",
+    run: async () => {
+      await api.openWindow(account.id);
+      return { toast: account.windowed ? `Showing the ${account.name} window` : `${account.name} opened in its own window` };
+    },
+  });
+
+  const askCloseWindow = (account: Account) =>
+    setDialog({
+      title: `Close the ${account.name} window`,
+      body: "Any session still running in it stops. Its conversations stay, and the main window is not affected.",
+      actions: [
+        {
+          label: "Close window",
+          run: async () => {
+            await api.closeWindow(account.id);
+            return { toast: `${account.name} window closed` };
           },
         },
       ],
@@ -341,21 +377,12 @@ export default function App() {
                   <Tile account={a} />
                   <span className="account-name" title={a.name}>{a.name}</span>
                   <span className="account-count">{a.places.reduce((n, w) => n + w.sessions.length, 0)}</span>
-                  <span className={`account-meta ${a.active ? "is-active" : ""}`}>
-                    {a.active ? "Signed in" : a.snapshot ? `Saved ${timeAgo(a.snapshot.savedAt)}` : "Login not saved"}
-                  </span>
+                  <span className={`account-meta ${a.active || a.windowed ? "is-active" : ""}`}>{statusOf(a)}</span>
                 </>
               );
               return (
                 <li key={a.id}>
-                  <div className="account">
-                    {home ? placeButton(home, "account-open", face) : <div className="account-open">{face}</div>}
-                    {a.active ? (
-                      <button className="small-button" onClick={() => askSaveLogin(a)}>Save login</button>
-                    ) : (
-                      a.snapshot && <button className="small-button" aria-label={`Switch to ${a.name}`} onClick={() => askSwitch(a)}>Switch</button>
-                    )}
-                  </div>
+                  {home ? placeButton(home, "account-open", face) : <div className="account-open">{face}</div>}
                   {a.places.length > 1 && (
                     <ul className="orgs">
                       {places.filter((p) => p.account === a).map((p) => (
@@ -372,7 +399,7 @@ export default function App() {
           <button className="add-account" onClick={askAddAccount}>Add account</button>
           <footer className="rail-foot">
             <span className={`claude-state ${data.claudeRunning ? "is-on" : ""}`}>
-              Claude is {data.claudeRunning ? "open" : "closed"}{data.active ? "" : ", signed out"}
+              Main window {data.claudeRunning ? "open" : "closed"}{data.active ? "" : ", signed out"}
             </span>
             <button className="text-button" onClick={refresh}>Refresh</button>
           </footer>
@@ -389,8 +416,18 @@ export default function App() {
             <>
               <header className="content-head">
                 <AccountTitle key={current.key} account={current.account} label={current.label} onRename={(n) => rename(current.account.id, n)} />
-                <input className="search" type="search" aria-label="Search by title or folder" placeholder="Search title or folder" value={query} onChange={(e) => setQuery(e.target.value)} />
+                <AccountActions
+                  account={current.account}
+                  working={working}
+                  onSave={() => askSaveLogin(current.account)}
+                  onSwitch={() => askSwitch(current.account)}
+                  onOpen={() => run(openWindow(current.account))}
+                  onClose={() => askCloseWindow(current.account)}
+                />
               </header>
+              <div className="toolbar">
+                <input className="search" type="search" aria-label="Search by title or folder" placeholder="Search title or folder" value={query} onChange={(e) => setQuery(e.target.value)} />
+              </div>
 
               {current.ws.unreadable.length > 0 && (
                 <p className="notice warning">
@@ -552,8 +589,34 @@ function AccountTitle({ account, label, onRename }: { account: Account; label: s
   return (
     <div className="account-title">
       <Tile account={account} />
-      <h1 title={label}>{label}</h1>
-      <button className="text-button" onClick={() => setDraft(account.name.startsWith("Account ") ? "" : account.name)}>Rename</button>
+      <div className="account-heading">
+        <div className="account-name-row">
+          <h1 title={label}>{label}</h1>
+          <button className="text-button" onClick={() => setDraft(account.name.startsWith("Account ") ? "" : account.name)}>Rename</button>
+        </div>
+        <p className={account.active || account.windowed ? "is-active" : ""}>{statusOf(account)}</p>
+      </div>
+    </div>
+  );
+}
+
+/** What can be done with an account depends on where it is open. */
+function AccountActions({ account, working, onSave, onSwitch, onOpen, onClose }: {
+  account: Account;
+  working: string | null;
+  onSave: () => void;
+  onSwitch: () => void;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  if (account.active) return <button onClick={onSave}>Save login</button>;
+  if (!account.snapshot) return <p className="action-hint">Use Add account to sign in to it once. Then it can open here.</p>;
+  return (
+    <div className="account-actions">
+      {account.windowed ? <button onClick={onClose}>Close window</button> : <button onClick={onSwitch}>Switch main window</button>}
+      <button className="strong" disabled={working !== null} onClick={onOpen}>
+        {account.windowed ? "Show window" : working === "Open in new window" ? "Opening" : "Open in new window"}
+      </button>
     </div>
   );
 }

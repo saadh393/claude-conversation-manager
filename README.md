@@ -4,7 +4,7 @@
 
 # Claude Conversation Manager
 
-**Move Claude Code conversations between accounts, and switch accounts in one click.**
+**Move Claude Code conversations between accounts, switch accounts in one click, or run two accounts side by side.**
 
 A small desktop app for people who use two or more accounts in the Claude desktop app's Code tab.
 
@@ -31,7 +31,8 @@ Claude Conversation Manager fixes both:
 | Problem | What the app does |
 | --- | --- |
 | A conversation is stuck in the other account | **Copy** or **Move** it to the account you're using now |
-| Switching accounts means signing in again | **Add account** once per account, then **Switch** with one click |
+| Switching accounts means signing in again | **Add account** once per account, then **Switch main window** with one click |
+| Only one account can be open at a time | **Open in new window** runs another account next to the main one |
 
 ## Features
 
@@ -39,6 +40,7 @@ Claude Conversation Manager fixes both:
 - **One or many at once.** Tick conversations (Shift-click for a range), then pick an account, or drag them onto it. If one fails, the rest still go through and you see which failed and why.
 - **Copy or Move.** Copy makes an independent duplicate, so both accounts can keep working on it without mixing history. Move transfers it and keeps its archived state.
 - **One-click account switching.** Saves each account's sign-in on your machine and swaps it in, with no Google sign-in. The current login is always saved right before switching.
+- **Several accounts at the same time.** Open any saved account in its own Claude window, already signed in and with its own conversations, while the main window keeps working.
 - **Safe by design.** Claude is quit before any file changes and reopened afterwards. Every Move is backed up first.
 - **Nicknames.** Label accounts (e.g. *Work*, *Personal*) instead of reading IDs.
 - **Light and dark mode.** Follows your system theme.
@@ -60,6 +62,12 @@ Claude Conversation Manager fixes both:
   <tr>
     <td align="center"><sub>Search by title or project folder</sub></td>
     <td align="center"><sub>Light mode</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/own-window.png" alt="An account open in its own window" /></td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><sub>A second account, open next to the main window</sub></td>
   </tr>
 </table>
 
@@ -90,9 +98,20 @@ Download the latest build from the **[Releases page](https://github.com/saadh393
 
 1. While signed in to your first account, click **Add account**. Its login is saved and Claude opens on the sign-in screen.
 2. Sign in to the next account. Repeat for as many accounts as you have.
-3. From now on, click **Switch** next to any account. The current login is saved first, so tokens stay fresh.
+3. From now on, pick an account and click **Switch main window**. The current login is saved first, so tokens stay fresh.
 
 Avoid **Sign out** inside Claude: it can cancel the login this app saved. Use **Rename** to give an account a nickname.
+
+### Run two accounts at once
+
+1. Save each account's login once, as above.
+2. Pick an account that is not in the main window and click **Open in new window**. A second Claude opens, signed in to it.
+3. Use **Show window** to bring it to the front and **Close window** when you are done.
+
+An account can be open in one place at a time, so close its window before you switch the main window to it. Sign in to new accounts in the main window only: with two windows open, the browser may hand the sign-in to the wrong one.
+
+> [!NOTE]
+> This uses Claude's `--user-data-dir` launch option, which Anthropic does not document as a feature. It works with today's app, but an update could change that. It has been tested on macOS; the Windows version compiles and follows the same steps but still needs testing on a real PC.
 
 ## How it works
 
@@ -110,17 +129,19 @@ The Claude desktop app keeps a small metadata file for each Code conversation, i
 | **Save login** | Copies Claude's sign-in storage (cookies, local storage, the encrypted token entries in `config.json`) into the app's own data folder. |
 | **Switch** | Saves the current account's login, then restores the target account's. If that fails, the current login is put back. If Claude is signed out, there is nothing to save and the existing saved login is kept. |
 | **Add account** | Saves the current account's login, clears it from Claude, and opens the sign-in screen. |
+| **Open in new window** | Starts another Claude with its own data folder, filled with that account's saved login. Its conversation list is a link to the main one, so nothing is duplicated. The newest login is saved back when you close the window or switch to the account. |
 
-`<Claude data>` is `~/Library/Application Support/Claude` on macOS and `%APPDATA%\Claude` on Windows.
+`<Claude data>` is `~/Library/Application Support/Claude` on macOS. On Windows it is `%APPDATA%\Claude`, or a folder of the Claude package under `%LOCALAPPDATA%`; the app finds the one in use.
 
 ### Where the app keeps its own data
 
 | | macOS | Windows |
 | --- | --- | --- |
 | Saved logins, backups, nicknames | `~/Library/Application Support/com.sadh.ccm/` | `%APPDATA%\com.sadh.ccm\` |
+| Account windows | `windows/` in the same folder | `%USERPROFILE%\.claude-conversation-manager\` |
 
 > [!WARNING]
-> Saved logins contain live sign-in tokens. They are encrypted with your machine's key (Keychain / DPAPI), so they only work on the computer that saved them. Never share that folder.
+> Saved logins and account windows contain live sign-in tokens. They are encrypted with your machine's key (Keychain / DPAPI), so they only work on the computer that saved them. Never share those folders.
 
 ## FAQ
 

@@ -108,23 +108,23 @@ fn transfer_and_switch_end_to_end() {
     let config = data.join("config.json");
     fs::write(&config, json!({ "lastKnownAccountUuid": ACC_A, "oauth:tokenCache": "tokA", "locale": "en" }).to_string()).unwrap();
     fs::write(data.join("Cookies"), "cookiesA").unwrap();
-    snapshot::save_current(&snaps).unwrap();
+    snapshot::save_current(&data, &snaps).unwrap();
 
     // User signs in to B by hand, then saves B.
     fs::write(&config, json!({ "lastKnownAccountUuid": ACC_B, "oauth:tokenCache": "tokB", "locale": "en" }).to_string()).unwrap();
     fs::write(data.join("Cookies"), "cookiesB").unwrap();
-    snapshot::save_current(&snaps).unwrap();
+    snapshot::save_current(&data, &snaps).unwrap();
     assert_eq!(snapshot::list(&snaps).unwrap().len(), 2);
 
-    snapshot::switch_to(&snaps, ACC_A).unwrap();
+    snapshot::switch_to(&data, &snaps, ACC_A).unwrap();
     let c = read(&config);
     assert_eq!(c["lastKnownAccountUuid"], ACC_A);
     assert_eq!(c["oauth:tokenCache"], "tokA");
     assert_eq!(c["locale"], "en");
     assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookiesA");
-    assert!(snapshot::switch_to(&snaps, ACC_A).is_err(), "already active");
+    assert!(snapshot::switch_to(&data, &snaps, ACC_A).is_err(), "already active");
 
-    snapshot::switch_to(&snaps, ACC_B).unwrap();
+    snapshot::switch_to(&data, &snaps, ACC_B).unwrap();
     assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookiesB");
 
     // Three accounts: every switch keeps the login that was current, including rotated tokens.
@@ -137,16 +137,16 @@ fn transfer_and_switch_end_to_end() {
     };
     let token = || read(&config)["oauth:tokenCache"].clone();
     sign_in(ACC_B, ORG_B, "tokB2");
-    snapshot::sign_out_locally(&snaps).unwrap();
-    assert_eq!(snapshot::active_login().unwrap(), None);
+    snapshot::sign_out_locally(&data, &snaps).unwrap();
+    assert_eq!(snapshot::active_login(&data).unwrap(), None);
     assert!(!data.join("Cookies").exists());
     assert_eq!(read(&config)["locale"], "en");
     sign_in(ACC_C, ORG_C, "tokC");
-    snapshot::switch_to(&snaps, ACC_A).unwrap();
+    snapshot::switch_to(&data, &snaps, ACC_A).unwrap();
     assert_eq!(token(), "tokA");
-    snapshot::switch_to(&snaps, ACC_C).unwrap();
+    snapshot::switch_to(&data, &snaps, ACC_C).unwrap();
     assert_eq!(token(), "tokC", "C was saved by the switch away from it");
-    snapshot::switch_to(&snaps, ACC_B).unwrap();
+    snapshot::switch_to(&data, &snaps, ACC_B).unwrap();
     assert_eq!(token(), "tokB2", "B was saved again by Add account");
     let saved = snapshot::list(&snaps).unwrap();
     assert_eq!(saved.len(), 3);
@@ -156,13 +156,13 @@ fn transfer_and_switch_end_to_end() {
     fs::write(&config, json!({
         "lastKnownAccountUuid": ACC_B, "oauth:tokenCache": "stale", "windowSizeWasSignedIn": false
     }).to_string()).unwrap();
-    assert!(snapshot::save_current(&snaps).is_err());
-    snapshot::switch_to(&snaps, ACC_B).unwrap();
+    assert!(snapshot::save_current(&data, &snaps).is_err());
+    snapshot::switch_to(&data, &snaps, ACC_B).unwrap();
     assert_eq!(token(), "tokB2");
 
     // A target that cannot be applied leaves the current login in place.
     fs::write(snaps.join(ACC_C).join("auth.json"), "not json").unwrap();
-    assert!(snapshot::switch_to(&snaps, ACC_C).is_err());
+    assert!(snapshot::switch_to(&data, &snaps, ACC_C).is_err());
     assert_eq!(token(), "tokB2");
     assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookies-tokB2");
 
@@ -171,9 +171,45 @@ fn transfer_and_switch_end_to_end() {
     let unreadable = snaps.join(ACC_C).join("IndexedDB");
     fs::write(&unreadable, "x").unwrap();
     fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
-    assert!(snapshot::switch_to(&snaps, ACC_C).is_err());
+    assert!(snapshot::switch_to(&data, &snaps, ACC_C).is_err());
     assert_eq!(token(), "tokB2");
     assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookies-tokB2");
+
+    // Own window (main is on B): signed in as A, and sharing the conversation list
+    let window = home.join("windows").join(ACC_A);
+    fs::write(data.join("claude_desktop_config.json"), "{}").unwrap();
+    snapshot::prepare_window(&data, &snaps, &window, ACC_A).unwrap();
+    assert_eq!(snapshot::active_login(&window).unwrap().unwrap().account_id, ACC_A);
+    assert_eq!(fs::read_to_string(window.join("Cookies")).unwrap(), "cookiesA");
+    assert!(window.join("claude_desktop_config.json").is_file());
+    assert_eq!(
+        fs::canonicalize(window.join("claude-code-sessions")).unwrap(),
+        fs::canonicalize(data.join("claude-code-sessions")).unwrap()
+    );
+    assert_eq!(token(), "tokB2", "the main login is untouched");
+    assert!(snapshot::prepare_window(&data, &snaps, &home.join("w"), ACC_B).is_err(), "B is open in main");
+    assert!(snapshot::prepare_window(&data, &snaps, &home.join("w"), "../x").is_err());
+
+    // The window renews its token: reopening keeps it, and switching main to A gets it.
+    let renew = |token: &str| {
+        let mut c = read(&window.join("config.json"));
+        c["oauth:tokenCache"] = json!(token);
+        fs::write(window.join("config.json"), c.to_string()).unwrap();
+    };
+    renew("tokA2");
+    snapshot::prepare_window(&data, &snaps, &window, ACC_A).unwrap();
+    assert_eq!(read(&window.join("config.json"))["oauth:tokenCache"], "tokA2");
+    snapshot::save_window(&snaps, &window, ACC_A).unwrap();
+    snapshot::switch_to(&data, &snaps, ACC_A).unwrap();
+    assert_eq!(token(), "tokA2");
+
+    // Main renews it in turn: the window's copy is now the old one and must not win.
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    sign_in(ACC_A, ORG_A, "tokA3");
+    snapshot::switch_to(&data, &snaps, ACC_B).unwrap();
+    snapshot::save_window(&snaps, &window, ACC_A).unwrap();
+    snapshot::prepare_window(&data, &snaps, &window, ACC_A).unwrap();
+    assert_eq!(read(&window.join("config.json"))["oauth:tokenCache"], "tokA3");
 
     fs::remove_dir_all(&home).unwrap();
 }

@@ -37,7 +37,10 @@ export interface Overview {
   active: ActiveLogin | null;
   snapshots: Snapshot[];
   nicknames: Record<string, string>;
+  /** The main Claude app, not counting account windows. */
   claudeRunning: boolean;
+  /** Accounts open in their own Claude window right now. */
+  openWindows: string[];
 }
 
 export type TransferMode = "copy" | "move";
@@ -72,4 +75,6 @@ export const api = {
   saveLogin: () => invoke<Snapshot>("save_login"),
   switchAccount: (accountId: string) => invoke<void>("switch_account", { accountId }),
   addAccount: () => invoke<void>("add_account"),
+  openWindow: (accountId: string) => invoke<void>("open_window", { accountId }),
+  closeWindow: (accountId: string) => invoke<void>("close_window", { accountId }),
 };

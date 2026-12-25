@@ -67,7 +67,7 @@
 body { margin: 0; }
 h1, h2, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
-h1 { font-size: 20px; line-height: 28px; font-weight: 500; }
+h1 { font-size: 18px; line-height: 24px; font-weight: 500; }
 h2 { font-size: 16px; line-height: 24px; font-weight: 500; }
 small { font-size: 12px; line-height: 16px; }
 .muted { color: var(--muted); }
@@ -90,7 +90,9 @@ button.primary { background: var(--accent); border-color: transparent; color: va
 button.primary:hover:not(:disabled) { background: #9f4827; }
 button.text-button { border: 0; background: none; padding: 0 8px; color: var(--secondary); }
 button.text-button:hover { color: var(--text); background: var(--raised); }
-button.small-button { height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; }
+/* The main action of a header: strong through contrast, so the accent stays with Copy and Move. */
+button.strong { background: var(--text); border-color: transparent; color: var(--bg); }
+button.strong:hover:not(:disabled) { background: var(--secondary); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 
@@ -102,7 +104,6 @@ main.blank { height: 100vh; }
 .rail { display: flex; flex-direction: column; min-height: 0; padding: 16px 12px 12px; background: var(--rail); border-right: 1px solid var(--line); }
 .rail-title { padding: 0 8px 8px; font-size: 13px; line-height: 20px; color: var(--secondary); }
 .accounts { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
-.account { position: relative; }
 .account-open {
   display: grid;
   grid-template: "tile name count" 20px "tile meta meta" 20px / 32px minmax(0, 1fr) auto;
@@ -115,14 +116,13 @@ main.blank { height: 100vh; }
   background: none;
   text-align: left;
 }
-.account > .small-button { position: absolute; right: 8px; bottom: 4px; }
 button.account-open:active, button.org-open:active { transform: none; }
 [aria-current] { background: var(--raised); }
 .account-name { grid-area: name; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .account-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .account-open .account-count { grid-area: count; }
 .account-meta { grid-area: meta; font-size: 12px; color: var(--muted); }
-.account-meta.is-active { color: var(--on); }
+.is-active { color: var(--on); }
 .tile {
   grid-area: tile;
   display: grid;
@@ -140,7 +140,6 @@ button.account-open:active, button.org-open:active { transform: none; }
 .accepts { border: 1px dashed var(--muted); }
 .accepts > * { pointer-events: none; }
 .accepts.is-over { border: 1px solid var(--accent); background: var(--selected); }
-.rail.is-target .small-button { visibility: hidden; }
 .add-account { margin-top: 12px; flex-shrink: 0; }
 .rail-foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding: 12px 0 0 8px; font-size: 12px; color: var(--muted); }
 .claude-state::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 4px; background: var(--muted); }
@@ -148,12 +147,20 @@ button.account-open:active, button.org-open:active { transform: none; }
 
 /* ---- Conversations ---- */
 .content { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.content-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px 12px; }
+.content-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; padding: 16px 24px 12px; }
+.account-heading { min-width: 0; }
+.account-heading p { font-size: 13px; color: var(--muted); }
+.account-heading p.is-active { color: var(--on); }
+.content-head .tile { width: 40px; height: 40px; border-radius: 10px; font-size: 16px; }
+.account-actions { display: flex; gap: 8px; }
+.action-hint { max-width: 260px; font-size: 13px; color: var(--muted); }
+.toolbar { padding: 0 24px 8px; }
 .account-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .account-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account-title .text-button { margin-left: -4px; }
+.account-name-row { display: flex; align-items: center; gap: 4px; }
+.account-name-row .text-button { height: 24px; font-size: 13px; }
 .rename { min-width: 0; width: 280px; }
-.search { flex: 1 1 144px; min-width: 0; max-width: 240px; }
+.search { width: 100%; }
 .search::placeholder, .rename::placeholder { color: var(--muted); opacity: 1; }
 .notice { padding: 8px 24px; font-size: 13px; overflow-wrap: anywhere; }
 
