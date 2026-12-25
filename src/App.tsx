@@ -559,6 +559,9 @@ function AccountTitle({ account, label, onRename }: { account: Account; label: s
   const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
 
+  // A made-up name like "Account 1a2b3c4d" is not worth editing, so start empty.
+  const initial = account.name === `Account ${shortId(account.id)}` ? "" : account.name;
+
   if (draft !== null) {
     return (
       <form className="account-title" onSubmit={(e) => { e.preventDefault(); (document.activeElement as HTMLElement).blur(); }}>
@@ -578,7 +581,7 @@ function AccountTitle({ account, label, onRename }: { account: Account; label: s
             e.currentTarget.blur();
           }}
           onBlur={() => {
-            if (!cancelled.current && draft.trim() !== account.name) onRename(draft);
+            if (!cancelled.current && draft.trim() !== initial) onRename(draft);
             cancelled.current = false;
             setDraft(null);
           }}
@@ -592,7 +595,7 @@ function AccountTitle({ account, label, onRename }: { account: Account; label: s
       <div className="account-heading">
         <div className="account-name-row">
           <h1 title={label}>{label}</h1>
-          <button className="text-button" onClick={() => setDraft(account.name.startsWith("Account ") ? "" : account.name)}>Rename</button>
+          <button className="rename-button" onClick={() => setDraft(initial)}>Rename</button>
         </div>
         <p className={account.active || account.windowed ? "is-active" : ""}>{statusOf(account)}</p>
       </div>

@@ -157,8 +157,8 @@ button.account-open:active, button.org-open:active { transform: none; }
 .toolbar { padding: 0 24px 8px; }
 .account-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .account-title h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.account-name-row { display: flex; align-items: center; gap: 4px; }
-.account-name-row .text-button { height: 24px; font-size: 13px; }
+.account-name-row { display: flex; align-items: center; gap: 8px; }
+button.rename-button { height: 24px; padding: 0 8px; border-radius: 6px; font-size: 12px; }
 .rename { min-width: 0; width: 280px; }
 .search { width: 100%; }
 .search::placeholder, .rename::placeholder { color: var(--muted); opacity: 1; }
