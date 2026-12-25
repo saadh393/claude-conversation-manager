@@ -1,5 +1,12 @@
 {
   "skills": {
+    "antialgorithm": {
+      "commit": "71e13cd50228f9191d941e969ed5cb4b3f952224",
+      "computedHash": "b35b12f21f648fbbc50dda060d04d9ffcf6a23bb21eef75e2a86949614ba3515",
+      "skillPath": "SKILL.md",
+      "source": "mankidev/antialgorithm",
+      "sourceType": "github"
+    },
     "transitions-dev": {
       "commit": "cb28b017e304859116f47d4758e429fe27b69ba7",
       "computedHash": "3da9b87265d94b37fca852a836973be40e474dcf9b3063684dbc0282aed6080e",
