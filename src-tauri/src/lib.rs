@@ -6,8 +6,8 @@ mod snapshot;
 
 use error::{AppError, AppResult};
 use serde::Serialize;
-use sessions::{TransferMode, Workspace, WorkspaceListing};
-use snapshot::SnapshotInfo;
+use sessions::{TransferMode, TransferReport, Workspace, WorkspaceListing};
+use snapshot::{ActiveLogin, SnapshotInfo};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -40,7 +40,7 @@ fn settings_file(app: &AppHandle) -> AppResult<PathBuf> {
 #[serde(rename_all = "camelCase")]
 struct Overview {
     workspaces: Vec<WorkspaceListing>,
-    active_account: Option<String>,
+    active: Option<ActiveLogin>,
     snapshots: Vec<SnapshotInfo>,
     nicknames: HashMap<String, String>,
     claude_running: bool,
@@ -55,7 +55,7 @@ fn overview(app: AppHandle) -> AppResult<Overview> {
     };
     Ok(Overview {
         workspaces: sessions::list_workspaces()?,
-        active_account: snapshot::active_account()?,
+        active: snapshot::active_login()?,
         snapshots: snapshot::list(&app_dir(&app, "snapshots")?)?,
         nicknames,
         claude_running: claude::is_running()?,
@@ -82,14 +82,14 @@ fn set_nickname(app: AppHandle, account_id: String, nickname: String) -> AppResu
 fn transfer(
     app: AppHandle,
     from: Workspace,
-    session_id: String,
+    session_ids: Vec<String>,
     to: Workspace,
     mode: TransferMode,
-) -> AppResult<String> {
+) -> AppResult<TransferReport> {
     exclusive(|| {
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-        let backup_dir = app_dir(&app, "backups")?.join(format!("{stamp}-{session_id}"));
-        claude::with_claude_closed(|| sessions::transfer(&from, &session_id, &to, mode, &backup_dir))
+        let backups = app_dir(&app, "backups")?;
+        claude::with_claude_closed(|| Ok(sessions::transfer_many(&from, &session_ids, &to, mode, &backups, stamp)))
     })
 }
 
@@ -109,10 +109,21 @@ fn switch_account(app: AppHandle, account_id: String) -> AppResult<()> {
     })
 }
 
+/// Leaves Claude open on its sign-in screen, whether or not it was running before.
+#[tauri::command(async)]
+fn add_account(app: AppHandle) -> AppResult<()> {
+    exclusive(|| {
+        let dir = app_dir(&app, "snapshots")?;
+        let was_running = claude::is_running()?;
+        claude::with_claude_closed(|| snapshot::sign_out_locally(&dir))?;
+        if was_running { Ok(()) } else { claude::launch() }
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![overview, set_nickname, transfer, save_login, switch_account])
+        .invoke_handler(tauri::generate_handler![overview, set_nickname, transfer, save_login, switch_account, add_account])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

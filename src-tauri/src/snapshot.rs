@@ -11,12 +11,17 @@ use crate::fsutil::{remove_path, replace_with_copy, write_atomic};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const STORAGE_PATHS: &[&str] = &["Cookies", "Cookies-journal", "Local Storage", "Session Storage", "IndexedDB"];
-const CONFIG_KEYS: &[&str] = &["oauth:tokenCache", "oauth:tokenCacheV2", "lastKnownAccountUuid", "lastActiveOrgUuid"];
+const TOKEN_KEYS: &[&str] = &["oauth:tokenCache", "oauth:tokenCacheV2"];
+const ACCOUNT_KEY: &str = "lastKnownAccountUuid";
+const ORG_KEY: &str = "lastActiveOrgUuid";
+/// Claude sets this to false on sign-out, while the account id above stays behind.
+const SIGNED_IN_KEY: &str = "windowSizeWasSignedIn";
+const CONFIG_KEYS: &[&str] = &[TOKEN_KEYS[0], TOKEN_KEYS[1], ACCOUNT_KEY, ORG_KEY, SIGNED_IN_KEY];
 const AUTH_FILE: &str = "auth.json";
 const META_FILE: &str = "meta.json";
 
@@ -25,6 +30,17 @@ const META_FILE: &str = "meta.json";
 pub struct SnapshotInfo {
     pub account_id: String,
     pub saved_at: u64,
+    /// The organization the account was using, so it can receive conversations before it has any.
+    /// Missing from snapshots saved by v0.1; `list` fills it in.
+    #[serde(default)]
+    pub org_id: Option<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ActiveLogin {
+    pub account_id: String,
+    pub org_id: Option<String>,
 }
 
 fn now_ms() -> u64 {
@@ -38,14 +54,22 @@ fn read_config(data_dir: &Path) -> AppResult<Map<String, Value>> {
     }
 }
 
-/// The account Claude is signed in to right now, per its config.json.
-pub fn active_account() -> AppResult<Option<String>> {
+fn uuid_field(map: &Map<String, Value>, key: &str) -> Option<String> {
+    map.get(key).and_then(Value::as_str).filter(|id| Uuid::parse_str(id).is_ok()).map(str::to_string)
+}
+
+/// The account Claude is signed in to right now, or None when it is signed out.
+/// The account id alone is not enough: Claude keeps it after a sign-out, and saving in that
+/// state would replace a working snapshot with a signed-out one.
+pub fn active_login() -> AppResult<Option<ActiveLogin>> {
     let config = read_config(&desktop_data_dir()?)?;
-    Ok(config
-        .get("lastKnownAccountUuid")
-        .and_then(Value::as_str)
-        .filter(|id| Uuid::parse_str(id).is_ok())
-        .map(str::to_string))
+    let has_token = TOKEN_KEYS.iter().any(|k| config.get(*k).and_then(Value::as_str).is_some_and(|t| !t.is_empty()));
+    let signed_out = config.get(SIGNED_IN_KEY) == Some(&Value::Bool(false));
+    if !has_token || signed_out {
+        return Ok(None);
+    }
+    Ok(uuid_field(&config, ACCOUNT_KEY)
+        .map(|account_id| ActiveLogin { account_id, org_id: uuid_field(&config, ORG_KEY) }))
 }
 
 pub fn list(snapshots_dir: &Path) -> AppResult<Vec<SnapshotInfo>> {
@@ -54,10 +78,18 @@ pub fn list(snapshots_dir: &Path) -> AppResult<Vec<SnapshotInfo>> {
     }
     let mut out = vec![];
     for entry in fs::read_dir(snapshots_dir)? {
-        let meta = entry?.path().join(META_FILE);
-        if let Ok(bytes) = fs::read(&meta) {
-            out.push(serde_json::from_slice(&bytes)?);
+        let dir = entry?.path();
+        // Skips `<accountId>.tmp`, left behind if the app was killed while saving.
+        if !dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| Uuid::parse_str(n).is_ok()) {
+            continue;
         }
+        let Ok(bytes) = fs::read(dir.join(META_FILE)) else { continue };
+        let mut info: SnapshotInfo = serde_json::from_slice(&bytes)?;
+        if info.org_id.is_none() {
+            let auth: Map<String, Value> = serde_json::from_slice(&fs::read(dir.join(AUTH_FILE))?)?;
+            info.org_id = uuid_field(&auth, ORG_KEY);
+        }
+        out.push(info);
     }
     Ok(out)
 }
@@ -66,7 +98,7 @@ pub fn list(snapshots_dir: &Path) -> AppResult<Vec<SnapshotInfo>> {
 pub fn save_current(snapshots_dir: &Path) -> AppResult<SnapshotInfo> {
     let data_dir = desktop_data_dir()?;
     let config = read_config(&data_dir)?;
-    let account_id = active_account()?
+    let ActiveLogin { account_id, org_id } = active_login()?
         .ok_or_else(|| AppError::NotFound("a signed-in account in Claude (sign in first)".into()))?;
 
     // Build in a temp folder and swap it in, so a failed save never destroys the old snapshot.
@@ -86,7 +118,7 @@ pub fn save_current(snapshots_dir: &Path) -> AppResult<SnapshotInfo> {
             .filter_map(|k| config.get(*k).map(|v| (k.to_string(), v.clone())))
             .collect();
         fs::write(tmp_dir.join(AUTH_FILE), serde_json::to_vec_pretty(&auth)?)?;
-        let info = SnapshotInfo { account_id: account_id.clone(), saved_at: now_ms() };
+        let info = SnapshotInfo { account_id: account_id.clone(), saved_at: now_ms(), org_id };
         fs::write(tmp_dir.join(META_FILE), serde_json::to_vec_pretty(&info)?)?;
         remove_path(&final_dir)?;
         fs::rename(&tmp_dir, &final_dir)?;
@@ -98,17 +130,19 @@ pub fn save_current(snapshots_dir: &Path) -> AppResult<SnapshotInfo> {
     result
 }
 
-fn restore(snapshot_dir: &Path) -> AppResult<()> {
+/// Replace Claude's sign-in with the one in `snapshot_dir`, or with nothing (signed out) for None.
+fn apply(snapshot_dir: Option<&Path>) -> AppResult<()> {
     let data_dir = desktop_data_dir()?;
-    let auth: Map<String, Value> = serde_json::from_slice(&fs::read(snapshot_dir.join(AUTH_FILE))?)?;
+    let auth: Map<String, Value> = match snapshot_dir {
+        Some(dir) => serde_json::from_slice(&fs::read(dir.join(AUTH_FILE))?)?,
+        None => Map::new(),
+    };
 
     for name in STORAGE_PATHS {
-        let saved = snapshot_dir.join(name);
         let live = data_dir.join(name);
-        if saved.exists() {
-            replace_with_copy(&saved, &live)?;
-        } else {
-            remove_path(&live)?;
+        match snapshot_dir.map(|dir| dir.join(name)).filter(|saved| saved.exists()) {
+            Some(saved) => replace_with_copy(&saved, &live)?,
+            None => remove_path(&live)?,
         }
     }
     // Patch only the sign-in keys so the rest of Claude's settings stay as they are.
@@ -122,24 +156,39 @@ fn restore(snapshot_dir: &Path) -> AppResult<()> {
     write_atomic(&data_dir.join("config.json"), &serde_json::to_vec_pretty(&Value::Object(config))?)
 }
 
-/// Switch Claude to `target_account`. Caller must close Claude first.
-/// The current account is saved first: it keeps its snapshot fresh (sign-in tokens rotate)
-/// and doubles as the backup if the restore fails.
+/// Save the current login, then apply `target`. Nothing changes if the save fails, and the
+/// saved login is put back if applying the target fails halfway.
+fn save_then_apply(snapshots_dir: &Path, target: Option<&Path>) -> AppResult<()> {
+    let saved = match active_login()? {
+        Some(_) => Some(save_current(snapshots_dir)?),
+        None => None,
+    };
+    apply(target).map_err(|e| match saved.map(|s| apply(Some(&snapshots_dir.join(s.account_id)))) {
+        Some(Err(undo)) => AppError::Invalid(format!(
+            "the login could not be swapped ({e}) and the previous one could not be put back ({undo}); it is still saved, so switch to it again"
+        )),
+        _ => e,
+    })
+}
+
+/// Switch Claude to `target_account`, saving the current login first. Caller must close Claude first.
 pub fn switch_to(snapshots_dir: &Path, target_account: &str) -> AppResult<()> {
     Uuid::parse_str(target_account)
         .map_err(|_| AppError::Invalid(format!("account id '{target_account}'")))?;
-    let target_dir: PathBuf = snapshots_dir.join(target_account);
+    let target_dir = snapshots_dir.join(target_account);
     if !target_dir.join(META_FILE).is_file() {
         return Err(AppError::NotFound(format!(
             "a saved login for account {target_account}; sign in to it once and click Save login"
         )));
     }
-    let current = active_account()?;
-    if current.as_deref() == Some(target_account) {
+    if active_login()?.is_some_and(|a| a.account_id == target_account) {
         return Err(AppError::Conflict("that account is already active".into()));
     }
-    if current.is_some() {
-        save_current(snapshots_dir)?;
-    }
-    restore(&target_dir)
+    save_then_apply(snapshots_dir, Some(&target_dir))
+}
+
+/// Save the current login and leave Claude signed out, ready for another account to sign in.
+/// Unlike signing out inside Claude, this does not cancel the saved login. Caller must close Claude first.
+pub fn sign_out_locally(snapshots_dir: &Path) -> AppResult<()> {
+    save_then_apply(snapshots_dir, None)
 }

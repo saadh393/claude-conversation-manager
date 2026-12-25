@@ -5,12 +5,15 @@ use crate::sessions::{self, TransferMode, Workspace};
 use crate::snapshot;
 use serde_json::{json, Value};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const ACC_A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const ACC_B: &str = "bbbbbbbb-0000-4000-8000-000000000002";
 const ORG_A: &str = "cccccccc-0000-4000-8000-000000000003";
 const ORG_B: &str = "dddddddd-0000-4000-8000-000000000004";
+const ACC_C: &str = "eeeeeeee-0000-4000-8000-00000000000a";
+const ORG_C: &str = "ffffffff-0000-4000-8000-00000000000b";
 const SID: &str = "local_11111111-0000-4000-8000-000000000005";
 const SID2: &str = "local_22222222-0000-4000-8000-000000000006";
 const CLI: &str = "33333333-0000-4000-8000-000000000007";
@@ -83,6 +86,23 @@ fn transfer_and_switch_end_to_end() {
     fs::write(dir_a.join(format!("{SID2}.json")), "{}").unwrap();
     assert!(sessions::transfer(&b, SID2, &a, TransferMode::Move, &backups.join("5")).is_err());
 
+    // Bulk: a bad id and a repeated id do not stop or duplicate the rest
+    let sid3 = "local_44444444-0000-4000-8000-000000000008";
+    let missing = "local_55555555-0000-4000-8000-000000000009";
+    fs::write(dir_a.join(format!("{sid3}.json")), json!({ "sessionId": sid3, "title": "Third" }).to_string()).unwrap();
+    let ids: Vec<String> = [SID, missing, sid3, SID].map(String::from).to_vec();
+    let c = Workspace { account_id: ACC_C.into(), org_id: ORG_C.into() };
+    let dir_c = data.join("claude-code-sessions").join(ACC_C).join(ORG_C);
+    let report = sessions::transfer_many(&a, &ids, &c, TransferMode::Move, &backups, 7);
+    assert_eq!(report.done, [SID, sid3]);
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].session_id, missing);
+    assert!(dir_c.join(format!("{SID}.json")).is_file(), "an account with no folder yet can receive");
+    assert!(!dir_a.join(format!("{sid3}.json")).exists());
+    assert!(backups.join(format!("7-{SID}/sources.json")).is_file());
+    let report = sessions::transfer_many(&c, &[SID.into(), SID.into()], &b, TransferMode::Copy, &backups, 8);
+    assert_eq!(report.done.len(), 1);
+
     // Login snapshots
     let snaps = home.join("snapshots");
     let config = data.join("config.json");
@@ -106,6 +126,54 @@ fn transfer_and_switch_end_to_end() {
 
     snapshot::switch_to(&snaps, ACC_B).unwrap();
     assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookiesB");
+
+    // Three accounts: every switch keeps the login that was current, including rotated tokens.
+    let sign_in = |account: &str, org: &str, token: &str| {
+        fs::write(&config, json!({
+            "lastKnownAccountUuid": account, "lastActiveOrgUuid": org, "oauth:tokenCache": token,
+            "windowSizeWasSignedIn": true, "locale": "en"
+        }).to_string()).unwrap();
+        fs::write(data.join("Cookies"), format!("cookies-{token}")).unwrap();
+    };
+    let token = || read(&config)["oauth:tokenCache"].clone();
+    sign_in(ACC_B, ORG_B, "tokB2");
+    snapshot::sign_out_locally(&snaps).unwrap();
+    assert_eq!(snapshot::active_login().unwrap(), None);
+    assert!(!data.join("Cookies").exists());
+    assert_eq!(read(&config)["locale"], "en");
+    sign_in(ACC_C, ORG_C, "tokC");
+    snapshot::switch_to(&snaps, ACC_A).unwrap();
+    assert_eq!(token(), "tokA");
+    snapshot::switch_to(&snaps, ACC_C).unwrap();
+    assert_eq!(token(), "tokC", "C was saved by the switch away from it");
+    snapshot::switch_to(&snaps, ACC_B).unwrap();
+    assert_eq!(token(), "tokB2", "B was saved again by Add account");
+    let saved = snapshot::list(&snaps).unwrap();
+    assert_eq!(saved.len(), 3);
+    assert_eq!(saved.iter().find(|s| s.account_id == ACC_C).unwrap().org_id.as_deref(), Some(ORG_C));
+
+    // Signed out inside Claude: the account id stays in config, but the good snapshot must survive.
+    fs::write(&config, json!({
+        "lastKnownAccountUuid": ACC_B, "oauth:tokenCache": "stale", "windowSizeWasSignedIn": false
+    }).to_string()).unwrap();
+    assert!(snapshot::save_current(&snaps).is_err());
+    snapshot::switch_to(&snaps, ACC_B).unwrap();
+    assert_eq!(token(), "tokB2");
+
+    // A target that cannot be applied leaves the current login in place.
+    fs::write(snaps.join(ACC_C).join("auth.json"), "not json").unwrap();
+    assert!(snapshot::switch_to(&snaps, ACC_C).is_err());
+    assert_eq!(token(), "tokB2");
+    assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookies-tokB2");
+
+    // Same when it fails halfway, after the cookies were already replaced.
+    fs::write(snaps.join(ACC_C).join("auth.json"), "{}").unwrap();
+    let unreadable = snaps.join(ACC_C).join("IndexedDB");
+    fs::write(&unreadable, "x").unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(snapshot::switch_to(&snaps, ACC_C).is_err());
+    assert_eq!(token(), "tokB2");
+    assert_eq!(fs::read_to_string(data.join("Cookies")).unwrap(), "cookies-tokB2");
 
     fs::remove_dir_all(&home).unwrap();
 }

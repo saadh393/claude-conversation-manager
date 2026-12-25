@@ -6,7 +6,7 @@
 
 **Move Claude Code conversations between accounts, and switch accounts in one click.**
 
-A small desktop app for people who use more than one account in the Claude desktop app's Code tab.
+A small desktop app for people who use two or more accounts in the Claude desktop app's Code tab.
 
 [![Release](https://img.shields.io/github/v/release/saadh393/claude-conversation-manager?style=flat-square)](https://github.com/saadh393/claude-conversation-manager/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/saadh393/claude-conversation-manager/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/saadh393/claude-conversation-manager/actions/workflows/ci.yml)
@@ -16,7 +16,7 @@ A small desktop app for people who use more than one account in the Claude deskt
 
 [Download](https://github.com/saadh393/claude-conversation-manager/releases/latest) · [How it works](#how-it-works) · [Contributing](#contributing)
 
-<img src="docs/screenshots/main.png" alt="Main window showing two accounts and their Claude Code conversations" width="820" />
+<img src="docs/screenshots/main.png" alt="Main window with the account list on the left and conversations on the right" width="820" />
 
 </div>
 
@@ -31,13 +31,14 @@ Claude Conversation Manager fixes both:
 | Problem | What the app does |
 | --- | --- |
 | A conversation is stuck in the other account | **Copy** or **Move** it to the account you're using now |
-| Switching accounts means signing in again | **Save login** once per account, then **Switch** with one click |
+| Switching accounts means signing in again | **Add account** once per account, then **Switch** with one click |
 
 ## Features
 
-- **See every account at once.** All Code conversations, grouped by account, with search by title or folder.
+- **Any number of accounts.** Every account sits in one list with its conversations, with search by title or folder. An account with no conversations yet can still receive them.
+- **One or many at once.** Tick conversations (Shift-click for a range), then pick an account, or drag them onto it. If one fails, the rest still go through and you see which failed and why.
 - **Copy or Move.** Copy makes an independent duplicate, so both accounts can keep working on it without mixing history. Move transfers it and keeps its archived state.
-- **One-click account switching.** Saves each account's sign-in on your machine and swaps it in, with no Google sign-in.
+- **One-click account switching.** Saves each account's sign-in on your machine and swaps it in, with no Google sign-in. The current login is always saved right before switching.
 - **Safe by design.** Claude is quit before any file changes and reopened afterwards. Every Move is backed up first.
 - **Nicknames.** Label accounts (e.g. *Work*, *Personal*) instead of reading IDs.
 - **Light and dark mode.** Follows your system theme.
@@ -49,7 +50,7 @@ Claude Conversation Manager fixes both:
     <td><img src="docs/screenshots/switch-dialog.png" alt="Switch account confirmation dialog" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>Copy a conversation to the other account</sub></td>
+    <td align="center"><sub>Copy several conversations to another account</sub></td>
     <td align="center"><sub>Switch accounts without signing in again</sub></td>
   </tr>
   <tr>
@@ -79,19 +80,19 @@ Download the latest build from the **[Releases page](https://github.com/saadh393
 
 ## Usage
 
-### Transfer a conversation
+### Transfer conversations
 
-1. Open the app and pick the account tab the conversation is in.
-2. Click **Copy** or **Move** on its row and confirm.
-3. Claude quits, the conversation is transferred, and Claude reopens. Switch to the other account to see it.
+1. Pick the account the conversations are in.
+2. Tick one or more, choose the account under **Send to**, then click **Copy** or **Move**. You can also drag them onto an account.
+3. Confirm. Claude quits, the conversations are transferred, and Claude reopens. Switch to the other account to see them.
 
 ### Set up one-click switching
 
-1. While signed in to your first account, click **Save login** on its card.
-2. In Claude, sign out and sign in to your second account (the last time you'll need to), then click **Save login** on its card.
-3. From now on, click **Switch to this** on any account card. The current login is saved first, so tokens stay fresh.
+1. While signed in to your first account, click **Add account**. Its login is saved and Claude opens on the sign-in screen.
+2. Sign in to the next account. Repeat for as many accounts as you have.
+3. From now on, click **Switch** next to any account. The current login is saved first, so tokens stay fresh.
 
-Tip: click an account's name to give it a nickname.
+Avoid **Sign out** inside Claude: it can cancel the login this app saved. Use **Rename** to give an account a nickname.
 
 ## How it works
 
@@ -107,7 +108,8 @@ The Claude desktop app keeps a small metadata file for each Code conversation, i
 | **Copy** | Duplicates the transcript under a new ID and writes a new list entry into the target account. The original is untouched. |
 | **Move** | Backs up the affected files, then moves the list entry to the target account. Archived state comes along. |
 | **Save login** | Copies Claude's sign-in storage (cookies, local storage, the encrypted token entries in `config.json`) into the app's own data folder. |
-| **Switch** | Saves the current account's login, then restores the target account's. |
+| **Switch** | Saves the current account's login, then restores the target account's. If that fails, the current login is put back. If Claude is signed out, there is nothing to save and the existing saved login is kept. |
+| **Add account** | Saves the current account's login, clears it from Claude, and opens the sign-in screen. |
 
 `<Claude data>` is `~/Library/Application Support/Claude` on macOS and `%APPDATA%\Claude` on Windows.
 
@@ -172,7 +174,7 @@ Requires Node.js 20+, pnpm 10, Rust stable and the [Tauri prerequisites](https:/
 2. Read the **[contributing guide](CONTRIBUTING.md)**: setup, project layout and ground rules.
 3. Fork, branch, and open a pull request. CI checks it on macOS and Windows.
 
-Some ideas to get started: Linux support, bulk transfers, restoring backups from the UI, code signing, automatic account email detection.
+Some ideas to get started: Linux support, restoring backups from the UI, code signing, automatic account email detection.
 
 ## License
 

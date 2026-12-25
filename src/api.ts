@@ -23,11 +23,18 @@ export interface WorkspaceListing extends Workspace {
 export interface Snapshot {
   accountId: string;
   savedAt: number;
+  orgId: string | null;
+}
+
+export interface ActiveLogin {
+  accountId: string;
+  orgId: string | null;
 }
 
 export interface Overview {
   workspaces: WorkspaceListing[];
-  activeAccount: string | null;
+  /** null while Claude is signed out. */
+  active: ActiveLogin | null;
   snapshots: Snapshot[];
   nicknames: Record<string, string>;
   claudeRunning: boolean;
@@ -41,6 +48,11 @@ export interface AppError {
   message: string;
 }
 
+export interface TransferReport {
+  done: string[];
+  failed: { sessionId: string; error: AppError }[];
+}
+
 export function errorMessage(e: unknown): string {
   if (e && typeof e === "object" && "message" in e) return String((e as AppError).message);
   return String(e);
@@ -50,13 +62,14 @@ export const api = {
   overview: () => invoke<Overview>("overview"),
   setNickname: (accountId: string, nickname: string) =>
     invoke<void>("set_nickname", { accountId, nickname }),
-  transfer: (from: Workspace, sessionId: string, to: Workspace, mode: TransferMode) =>
-    invoke<string>("transfer", {
+  transfer: (from: Workspace, sessionIds: string[], to: Workspace, mode: TransferMode) =>
+    invoke<TransferReport>("transfer", {
       from: { accountId: from.accountId, orgId: from.orgId },
-      sessionId,
+      sessionIds,
       to: { accountId: to.accountId, orgId: to.orgId },
       mode,
     }),
   saveLogin: () => invoke<Snapshot>("save_login"),
   switchAccount: (accountId: string) => invoke<void>("switch_account", { accountId }),
+  addAccount: () => invoke<void>("add_account"),
 };

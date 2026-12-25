@@ -18,7 +18,7 @@ pnpm test           # Rust end-to-end tests (fake HOME, never touches real data)
 
 | Path | What lives there |
 | --- | --- |
-| `src/App.tsx` | The whole UI: accounts, session list, confirm dialog, toasts |
+| `src/App.tsx` | The whole UI: account list, conversation list, confirm dialog, toasts |
 | `src/api.ts` | Typed wrappers around the Rust commands |
 | `src-tauri/src/sessions.rs` | Listing sessions, copy and move between accounts |
 | `src-tauri/src/snapshot.rs` | Saving and swapping login snapshots |
@@ -47,6 +47,5 @@ Not sure if an idea fits? Open an issue first and let's talk it through.
 - Linux support (`~/.config/Claude`, process control)
 - Windows testing and polish (tray behavior, install paths)
 - Code signing and notarization in the release workflow
-- Bulk copy / move of several conversations at once
 - Restoring a move from its backup inside the app
 - Detecting the account email to label accounts automatically

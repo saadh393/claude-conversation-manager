@@ -8,6 +8,7 @@ use crate::error::{AppError, AppResult};
 use crate::fsutil::{copy_dir, write_atomic};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
@@ -321,4 +322,39 @@ pub fn transfer(
         TransferMode::Copy => copy_session(&src_file, &dst_dir),
         TransferMode::Move => move_session(&src_dir, session_id, &dst_dir, backup_dir),
     }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferFailure {
+    pub session_id: String,
+    pub error: AppError,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferReport {
+    pub done: Vec<String>,
+    pub failed: Vec<TransferFailure>,
+}
+
+/// Transfer several sessions. One failure does not stop the rest; the report says which failed and why.
+/// `backup_root` gets one `<stamp>-<sessionId>` folder per moved session.
+pub fn transfer_many(
+    from: &Workspace,
+    session_ids: &[String],
+    to: &Workspace,
+    mode: TransferMode,
+    backup_root: &Path,
+    stamp: u128,
+) -> TransferReport {
+    let mut report = TransferReport { done: vec![], failed: vec![] };
+    let mut seen = HashSet::new();
+    for id in session_ids.iter().filter(|id| seen.insert(*id)) {
+        match transfer(from, id, to, mode, &backup_root.join(format!("{stamp}-{id}"))) {
+            Ok(_) => report.done.push(id.clone()),
+            Err(error) => report.failed.push(TransferFailure { session_id: id.clone(), error }),
+        }
+    }
+    report
 }
